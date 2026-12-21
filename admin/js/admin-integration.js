@@ -86,8 +86,9 @@ async function adminApi(path, options = {}) {
 function shippingEmailMessage(emailStatus) {
   if (emailStatus === 'sent') return ' The customer email was sent.';
   if (emailStatus === 'queued') return ' The customer email was queued.';
-  if (emailStatus === 'already_sent') return ' The original shipped email was already sent.';
+  if (emailStatus === 'already_sent') return ' The customer email was already sent.';
   if (emailStatus === 'no_customer_email') return ' No customer email is saved on this order.';
+  if (emailStatus === 'pending_setup') return ' Email service setup is incomplete.';
   if (emailStatus === 'failed') return ' The email could not be sent; check the email log.';
   return '';
 }
