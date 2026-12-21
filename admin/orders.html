@@ -83,6 +83,16 @@
             <button onclick="window.openManualOrderModal()" class="bg-amber-800 text-white px-4 py-2 rounded-lg shadow hover:bg-amber-900 transition font-medium"><i class="fas fa-plus mr-2"></i>Add Manual Order</button>
         </div>
 
+        <section class="bg-white border rounded-lg p-5 mb-5">
+            <h2 class="font-bold text-stone-800">Sales report (JMD)</h2>
+            <p class="text-sm text-stone-600 mt-1">Export all order statuses by order creation date (Jamaica time). Paid, non-cancelled/non-refunded merchandise sales are summarized separately; delivery is excluded.</p>
+            <form id="salesReportForm" class="flex flex-wrap gap-3 items-end mt-3">
+                <label class="text-sm font-semibold">From <input id="salesFrom" type="date" required class="block border rounded p-2"></label>
+                <label class="text-sm font-semibold">To <input id="salesTo" type="date" required class="block border rounded p-2"></label>
+                <button class="bg-amber-800 text-white rounded px-4 py-2 font-semibold" type="submit">Export CSV</button>
+            </form>
+            <p id="salesSummary" class="text-sm mt-3" role="status"></p>
+        </section>
         <div id="pendingCheckoutsNotice" class="hidden mb-5 rounded-lg border border-amber-300 bg-amber-50 px-5 py-4 text-amber-950">
             <div class="flex items-start gap-3">
                 <i class="fas fa-triangle-exclamation mt-1 text-amber-700"></i>
@@ -217,6 +227,10 @@
             </div>
             <div class="p-6">
                 <div id="checkoutReviewContent"></div>
+                <div id="cancelledCheckoutActions" class="hidden mt-5">
+                    <button type="button" id="recreateCheckoutBtn" class="bg-amber-800 text-white rounded-lg px-4 py-2 font-semibold">Recreate as unpaid manual order</button>
+                    <p class="text-xs text-stone-600 mt-2">A new draft will open for review. The cancelled checkout stays unchanged. Check current prices, delivery and discounts before saving.</p>
+                </div>
                 <form id="checkoutConfirmForm" class="mt-6 border-t border-gray-200 pt-5">
                     <input type="hidden" id="checkoutReference">
                     <label for="fygaroPaymentReference" class="block text-sm font-semibold text-stone-800 mb-2">Fygaro payment reference</label>
@@ -496,11 +510,15 @@
                 </div>
             `).join('') : '<p class="text-sm text-stone-500">No cart details were saved.</p>';
 
+            const cancelled = checkout.status === 'cancelled';
+            document.getElementById('checkoutConfirmForm').classList.toggle('hidden', cancelled);
+            document.getElementById('cancelledCheckoutActions').classList.toggle('hidden', !cancelled);
+            document.getElementById('recreateCheckoutBtn').onclick = () => window.recreateCancelledCheckout(reference);
             document.getElementById('checkoutReviewTitle').textContent = reference;
             document.getElementById('checkoutReference').value = reference;
             document.getElementById('checkoutReviewContent').innerHTML = `
                 <div class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-                    <strong>Verification required:</strong> this checkout has not received a valid signed Fygaro hook. Match the reference, customer, date, and ${formatCurrency(checkout.grand_total_jmd)} amount in Fygaro before confirming.
+                    ${cancelled ? '<strong>Cancelled checkout:</strong> historical details only. No payment will be confirmed against this record.' : `<strong>Verification required:</strong> this checkout has not received a valid signed Fygaro hook. Match the reference, customer, date, and ${formatCurrency(checkout.grand_total_jmd)} amount in Fygaro before confirming.`}
                 </div>
                 <div class="mt-5 grid grid-cols-1 gap-5 md:grid-cols-2">
                     <div>
@@ -523,7 +541,7 @@
                 </div>
             `;
             document.getElementById('checkoutReviewModal').classList.remove('hidden');
-            setTimeout(() => document.getElementById('fygaroPaymentReference').focus(), 50);
+            if (!cancelled) setTimeout(() => document.getElementById('fygaroPaymentReference').focus(), 50);
         };
 
         async function loadOrders() {
@@ -581,8 +599,8 @@
                             <td class="p-4"><span class="px-2.5 py-1 text-xs font-semibold rounded-full ${getStatusBadgeClass(checkout.status)}">${checkout.status === 'cancelled' ? 'Cancelled' : 'Checkout saved'}</span>${checkout.cancellation_reason ? `<p class="mt-1 text-xs text-stone-500">${escapeHtml(checkout.cancellation_reason)}</p>` : ''}</td>
                             <td class="p-4">
                                 <div class="flex items-center gap-2">
-                                    ${checkout.status !== 'cancelled' ? `<button class="bg-amber-800 text-white hover:bg-amber-900 px-3 py-1.5 rounded text-sm font-medium transition" onclick="window.openCheckoutReviewModal('${escapeHtml(checkout.checkout_reference)}')">Review payment</button>
-                                    <button type="button" class="rounded border border-amber-800 px-3 py-1.5 text-sm font-semibold text-amber-900" onclick="window.openCancelUnpaidModal('checkout', '${escapeHtml(checkout.checkout_reference)}')">Cancel &amp; notify</button>` : ''}
+                                    ${checkout.status === 'cancelled' ? `<button type="button" class="border border-stone-300 px-3 py-1.5 rounded text-sm font-medium" onclick="window.openCheckoutReviewModal('${escapeHtml(checkout.checkout_reference)}')">View details</button>` : `<button class="bg-amber-800 text-white hover:bg-amber-900 px-3 py-1.5 rounded text-sm font-medium transition" onclick="window.openCheckoutReviewModal('${escapeHtml(checkout.checkout_reference)}')">Review payment</button>
+                                    <button type="button" class="rounded border border-amber-800 px-3 py-1.5 text-sm font-semibold text-amber-900" onclick="window.openCancelUnpaidModal('checkout', '${escapeHtml(checkout.checkout_reference)}')">Cancel &amp; notify</button>`}
                                     <button type="button" class="flex h-9 w-9 items-center justify-center rounded bg-red-50 text-red-700 hover:bg-red-100" title="Delete saved checkout" aria-label="Delete saved checkout ${escapeHtml(checkout.checkout_reference)}" onclick="window.openDeleteOrderModal('checkout', '${escapeHtml(checkout.checkout_reference)}', '${escapeHtml(checkout.checkout_reference)}')"><i class="fas fa-trash"></i></button>
                                 </div>
                             </td>
@@ -616,6 +634,7 @@
         document.getElementById('checkoutConfirmForm').addEventListener('submit', async (event) => {
             event.preventDefault();
             const reference = document.getElementById('checkoutReference').value;
+            if (currentCheckoutSessions.find(s => s.checkout_reference === reference)?.status === 'cancelled') return;
             const paymentReference = document.getElementById('fygaroPaymentReference').value.trim();
             const errorBox = document.getElementById('checkoutConfirmError');
             const button = document.getElementById('checkoutConfirmBtn');
@@ -911,6 +930,84 @@
             if (allProducts.length === 0) await loadProductCatalog();
         };
 
+        window.recreateCancelledCheckout = async function(reference) {
+            const checkout = currentCheckoutSessions.find(s => s.checkout_reference === reference && s.status === 'cancelled');
+            if (!checkout) return;
+            const cart = Array.isArray(checkout.cart_data) ? checkout.cart_data : [];
+            if (!cart.length) return alert('No saved items to recover.');
+            if (!confirm('Create an unpaid pickup-order draft using current catalogue prices? Check the original delivery details and discounts before saving.')) return;
+            await loadProductCatalog();
+            const products = cart.map(item => {
+                const p = allProducts.find(p => p.id === item.productId && p.status === 'active');
+                const v = item.variantId ? p?.product_variants?.find(v => v.id === item.variantId) : null;
+                if (!p || (item.variantId && !v) || !Number.isInteger(Number(item.quantity)) || Number(item.quantity) < 1) return null;
+                return { productId:p.id, variantId:v?.id || null, variantName:v?.name || null, name:p.name, displayName:v ? p.name+' — '+v.name : p.name, price:Number(v?.price_jmd ?? p.price_jmd), quantity:Number(item.quantity), image:getProductImage(p) };
+            });
+            if (products.some(p => !p || !Number.isFinite(p.price) || p.price < 0)) return alert('Some saved items are no longer available. Review the saved checkout and add current items manually.');
+            window.closeCheckoutReviewModal();
+            await window.openManualOrderModal();
+            moSelectedProducts = products;
+            const customer = checkout.customer_data || {};
+            const shipping = checkout.shipping_data || {};
+            document.getElementById('moName').value = customer.fullName || '';
+            document.getElementById('moEmail').value = customer.email || '';
+            document.getElementById('moPhone').value = customer.phone || '';
+            document.getElementById('moPaymentType').value = 'unpaid';
+            document.getElementById('moDatePaid').value = '';
+            document.getElementById('moNotes').value = 'Recreated from cancelled checkout '+reference+'; original delivery: '+(shipping.deliveryService || shipping.deliveryMethod || 'Unknown')+'; '+(shipping.formattedAddress || '')+'; original total: '+formatCurrency(checkout.grand_total_jmd)+'. Review delivery separately.';
+            renderSelectedItems();
+            recalcTotalDue();
+        };
+
+        const reportDate = new Intl.DateTimeFormat('en-CA', { timeZone:'America/Jamaica', year:'numeric', month:'2-digit', day:'2-digit' });
+        const dateParts = Object.fromEntries(reportDate.formatToParts(new Date()).map(p => [p.type,p.value]));
+        const today = dateParts.year+'-'+dateParts.month+'-'+dateParts.day;
+        document.getElementById('salesTo').value = today;
+        document.getElementById('salesFrom').value = today.slice(0,4)+'-01-01';
+        document.getElementById('salesReportForm').addEventListener('submit', async event => {
+            event.preventDefault();
+            const from = document.getElementById('salesFrom').value;
+            const to = document.getElementById('salesTo').value;
+            const summary = document.getElementById('salesSummary');
+            const button = event.currentTarget.querySelector('button');
+            if (!from || !to || from > to) { summary.textContent = 'Select a valid date range.'; return; }
+            button.disabled = true;
+            summary.textContent = 'Preparing report…';
+            try {
+                if (!await checkAuth()) throw new Error('Sign in again.');
+                const next = new Date(to+'T05:00:00Z');
+                next.setUTCDate(next.getUTCDate()+1);
+                const rows = [];
+                for(let offset=0;;offset+=500) {
+                    const {data,error} = await supabase.from('orders')
+                        .select('order_number,created_at,status,payment_status,subtotal_jmd,discount_total_jmd,shipping_total_jmd,grand_total_jmd')
+                        .gte('created_at',from+'T05:00:00Z').lt('created_at',next.toISOString())
+                        .order('created_at').order('id').range(offset,offset+499);
+                    if(error) throw error;
+                    rows.push(...data);
+                    if(data.length < 500) break;
+                }
+                const money = value => Number(value || 0);
+                const net = row => money(row.subtotal_jmd)-money(row.discount_total_jmd);
+                const paid = rows.filter(row => row.payment_status==='paid' && !['cancelled','refunded'].includes(row.status));
+                const cents = value => Math.round(value*100);
+                const sales = paid.reduce((sum,row)=>sum+cents(net(row)),0)/100;
+                const shipping = paid.reduce((sum,row)=>sum+cents(money(row.shipping_total_jmd)),0)/100;
+                const cell = value => {
+                    let str=String(value ?? '');
+                    if (/^[\s]*[=+@-]/.test(str) && typeof value !== 'number') str="'"+str;
+                    return '"'+str.replace(/"/g,'""')+'"';
+                };
+                const csvRows = [['Order number','Order date (Jamaica)','Order status','Payment status','Merchandise subtotal JMD','Discount JMD','Net merchandise JMD','Delivery JMD','Order total JMD'],
+                    ...rows.map(row=>[row.order_number,reportDate.format(new Date(row.created_at)),row.status,row.payment_status,money(row.subtotal_jmd),money(row.discount_total_jmd),net(row),money(row.shipping_total_jmd),money(row.grand_total_jmd)])];
+                const blob=new Blob(['\uFEFF'+csvRows.map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+                const url=URL.createObjectURL(blob);
+                const link=document.createElement('a'); link.href=url; link.download='sales-'+from+'-to-'+to+'.csv'; link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+                summary.textContent=rows.length+' orders exported. '+paid.length+' paid sales: '+formatCurrency(sales)+' merchandise (delivery excluded); '+formatCurrency(shipping)+' delivery. Partial/unpaid and cancelled/refunded orders are excluded from the paid summary.';
+            } catch(error) { summary.textContent='Unable to export: '+error.message; }
+            finally { button.disabled=false; }
+        });
+
         document.getElementById('manualOrderForm').addEventListener('submit', async (e) => {
             e.preventDefault();
             const btn = document.getElementById('moSubmit');
@@ -987,7 +1084,7 @@
                         customer_id: customerId,
                         status: paymentStatus === 'paid' ? 'delivered' : 'pending',
                         payment_status: paymentStatus,
-                        fulfillment_status: 'picked_up',
+                        fulfillment_status: paymentStatus === 'paid' ? 'picked_up' : 'unfulfilled',
                         delivery_method: 'pickup',
                         subtotal_jmd: totalDue,
                         grand_total_jmd: totalDue,
