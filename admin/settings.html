@@ -100,6 +100,16 @@
                 </div>
             </div>
 
+            <section class="bg-white rounded-xl shadow-sm border border-stone-200 p-6">
+                <h2 class="font-bold text-stone-800 mb-3">Change my admin password</h2>
+                <form id="adminPasswordForm" class="space-y-3">
+                    <label class="block text-sm font-semibold">Current password<input id="adminCurrentPassword" type="password" autocomplete="current-password" required class="block w-full border rounded-lg p-2 mt-1"></label>
+                    <label class="block text-sm font-semibold">New password<input id="adminNewPassword" type="password" autocomplete="new-password" minlength="12" required class="block w-full border rounded-lg p-2 mt-1"></label>
+                    <label class="block text-sm font-semibold">Confirm new password<input id="adminConfirmPassword" type="password" autocomplete="new-password" minlength="12" required class="block w-full border rounded-lg p-2 mt-1"></label>
+                    <button type="submit" class="bg-amber-800 text-white px-4 py-2 rounded-lg font-semibold">Update password</button>
+                    <p id="adminPasswordMessage" role="status" class="text-sm"></p>
+                </form>
+            </section>
             <!-- Contact Settings -->
             <div class="bg-white rounded-xl shadow-sm border border-stone-200 overflow-hidden">
                 <div class="px-6 py-4 border-b border-stone-100 bg-stone-50">
@@ -207,6 +217,36 @@
             }, 3000);
         }
         
+        document.getElementById('adminPasswordForm').addEventListener('submit', async event => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const button = form.querySelector('button');
+            const message = document.getElementById('adminPasswordMessage');
+            const current = document.getElementById('adminCurrentPassword').value;
+            const password = document.getElementById('adminNewPassword').value;
+            const confirm = document.getElementById('adminConfirmPassword').value;
+            if (password.length < 12 || password !== confirm || password === current) {
+                message.textContent = 'Choose a different password of at least 12 characters and confirm it.';
+                return;
+            }
+            button.disabled = true;
+            message.textContent = 'Verifying your session…';
+            try {
+                const session = await checkAuth();
+                if (!session?.user?.email) throw new Error('Sign in again before changing your password.');
+                const { error: loginError } = await supabase.auth.signInWithPassword({ email: session.user.email, password: current });
+                if (loginError) throw new Error('Current password could not be verified.');
+                const { error } = await supabase.auth.updateUser({ password, current_password: current });
+                if (error) throw error;
+                form.reset();
+                message.textContent = 'Password updated successfully.';
+            } catch (error) {
+                message.textContent = error.message || 'Unable to change the password.';
+            } finally {
+                button.disabled = false;
+            }
+        });
+
         async function loadSettings() {
             const { data, error } = await supabase.from('store_settings').select('key, value');
             if (error) {
