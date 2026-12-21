@@ -604,7 +604,7 @@ async function deliverEmailLog(logId, message) {
   }
 }
 
-async function queueEmail({ orderId = null, recipient, emailType, subject, html, metadata = {}, templateVariables = {}, templateKey = emailType, scheduledFor = null }) {
+async function queueEmail({ orderId = null, recipient, emailType, subject, html, metadata = {}, templateVariables = {}, templateKey = emailType, scheduledFor = null, logId = null }) {
   const normalizedRecipient = String(recipient || '').trim().toLowerCase();
   if (!isValidEmail(normalizedRecipient)) return { queued: false, sent: false, error: 'Invalid recipient' };
 
@@ -631,6 +631,7 @@ async function queueEmail({ orderId = null, recipient, emailType, subject, html,
     : { subject, html, customized: false };
   const decoratedHtml = brandedEmailHtml(resolved.subject, resolved.html, templateKey || emailType);
   const { data: log, error: logError } = await supabaseAdmin.from('email_logs').insert({
+    ...(logId ? { id: logId } : {}),
     order_id: orderId,
     recipient: normalizedRecipient,
     email_type: emailType,
@@ -642,6 +643,15 @@ async function queueEmail({ orderId = null, recipient, emailType, subject, html,
     error_message: RESEND_API_KEY ? null : 'RESEND_API_KEY missing'
   }).select('id').single();
 
+  if (logError && logId && logError.code === '23505') {
+    const {data: prior, error: priorError} = await supabaseAdmin.from('email_logs').select('id,status,recipient,subject,html_body').eq('id',logId).single();
+    if (priorError || !prior) return {queued:false,sent:false,error:'Unable to check existing email.'};
+    if (prior.status === 'sent') return {queued:true,sent:true,alreadySent:true};
+    if (prior.status === 'error' && RESEND_API_KEY) {
+      return {queued:true,...await deliverEmailLog(prior.id,{recipient:prior.recipient,subject:prior.subject,html:prior.html_body})};
+    }
+    return {queued:true,sent:false,pendingSetup:prior.status === 'pending_resend_setup'};
+  }
   if (logError) {
     console.error('[Email Outbox] Could not queue email:', logError.message);
     return { queued: false, sent: false, error: logError.message };
@@ -2136,6 +2146,51 @@ app.post('/api/admin/payment-checkouts/:reference/confirm', async (req, res) => 
   }
 });
 
+// Order notifications are restricted to an administrator and use one outbox
+// record per order/event, including repeated clicks and retries.
+async function sendManualOrderNotice(orderId, kind, expectedRecipient = '') {
+  const {data: order,error} = await supabaseAdmin.from('orders')
+    .select('id,order_number,status,payment_status,delivery_method,grand_total_jmd,customers(full_name,email),order_items(product_name,quantity)')
+    .eq('id',orderId).maybeSingle();
+  if (error) throw error;
+  if (!order) throw Object.assign(new Error('Order not found.'),{status:404});
+  if (!String(order.order_number || '').startsWith('MO-')) throw Object.assign(new Error('Only manual orders support this notification.'),{status:400});
+  if (['cancelled','refunded','delivered'].includes(order.status) || order.payment_status === 'refunded') throw Object.assign(new Error('This order is no longer eligible for an availability notification.'),{status:409});
+  const payment = kind === 'payment';
+  if (!['payment','pickup'].includes(kind)) throw Object.assign(new Error('Invalid notification type.'),{status:400});
+  if (payment && !['unpaid','partially_paid','awaiting_confirmation'].includes(order.payment_status)) throw Object.assign(new Error('This order does not require payment.'),{status:409});
+  if (!payment && (order.status !== 'ready_for_pickup' || order.delivery_method !== 'pickup')) throw Object.assign(new Error('Mark the order ready for pickup first.'),{status:409});
+  if (!order.order_items?.length) throw Object.assign(new Error('The order has no saved items.'),{status:409});
+  const recipient = String(order.customers?.email || '').trim().toLowerCase();
+  if (!isValidEmail(recipient)) return {status:'no_customer_email'};
+  if (expectedRecipient && recipient !== expectedRecipient.trim().toLowerCase()) throw Object.assign(new Error('The saved customer email differs from the entered address. Check the customer record before notifying.'),{status:409});
+  const name = escapeHtml(order.customers?.full_name || 'there');
+  const ref = escapeHtml(order.order_number);
+  const items = order.order_items.map(item => '<li>'+escapeHtml(item.product_name)+' × '+escapeHtml(item.quantity)+'</li>').join('');
+  const total = new Intl.NumberFormat('en-JM',{style:'currency',currency:'JMD'}).format(Number(order.grand_total_jmd));
+  const subject = payment ? 'Your Foryou Skin Bar order '+order.order_number+' is ready for payment' : 'Your Foryou Skin Bar order '+order.order_number+' is ready for collection';
+  const html = '<p>Hi '+name+',</p>'+ (payment
+    ? '<p>Your manual order is ready for payment. Please contact us to confirm the amount remaining and your payment arrangements.</p>'
+    : '<p>Your order is ready for collection. Please contact us to arrange pickup.'+(order.payment_status !== 'paid' ? ' If a balance remains, please confirm payment arrangements with us.' : '')+'</p>')
+    +'<p><strong>Order:</strong> '+ref+'<br><strong>Order total:</strong> '+escapeHtml(total)+'</p><ul>'+items+'</ul><p>Thank you for shopping with Foryou Skin Bar!</p>';
+  const hash = crypto.createHash('sha256').update('manual-order-notice:'+orderId+':'+kind).digest('hex');
+  const logId = hash.slice(0,8)+'-'+hash.slice(8,12)+'-4'+hash.slice(13,16)+'-8'+hash.slice(17,20)+'-'+hash.slice(20,32);
+  const result = await queueEmail({orderId,recipient,emailType:'manual_order_'+kind,templateKey:null,subject,html,logId,metadata:{order_number:order.order_number,notification:kind}});
+  return {status: result.alreadySent ? 'already_sent' : result.sent ? 'sent' : result.error ? 'failed' : result.pendingSetup ? 'pending_setup' : result.queued ? 'queued' : 'failed'};
+}
+
+app.post('/api/admin/orders/:id/notify-manual', async (req,res) => {
+  try {
+    await requireAdmin(req);
+    const orderId = String(req.params.id || '');
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(orderId)) return res.status(400).json({error:'A valid order ID is required.'});
+    const result = await sendManualOrderNotice(orderId, String(req.body?.kind || ''), String(req.body?.expectedRecipient || ''));
+    return res.json({success:true,email_status:result.status});
+  } catch(error) {
+    return res.status(error.status || 500).json({error:error.message || 'Unable to send notification.'});
+  }
+});
+
 app.patch('/api/admin/orders/:id/status', async (req, res) => {
   try {
     await requireAdmin(req);
@@ -2160,7 +2215,7 @@ app.patch('/api/admin/orders/:id/status', async (req, res) => {
 
     const { data: currentOrder, error: fetchError } = await supabaseAdmin
       .from('orders')
-      .select('id,status,payment_status')
+      .select('id,order_number,status,payment_status')
       .eq('id', orderId)
       .maybeSingle();
     if (fetchError) throw fetchError;
@@ -2183,6 +2238,9 @@ app.patch('/api/admin/orders/:id/status', async (req, res) => {
     if (field === 'status' && value === 'shipped' && currentOrder.status !== 'shipped') {
       const emailResult = await sendShippingUpdateEmail(orderId);
       emailStatus = emailResult.status;
+    } else if (field === 'status' && value === 'ready_for_pickup' && String(currentOrder.order_number || '').startsWith('MO-')) {
+      try { emailStatus = (await sendManualOrderNotice(orderId,'pickup')).status; }
+      catch (error) { console.error('[Manual Order Notice]',error.message); emailStatus='failed'; }
     }
 
     return res.status(200).json({ success: true, order: updatedOrder, email_status: emailStatus });
