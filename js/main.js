@@ -279,28 +279,24 @@ window.openWhatsApp = function(message) {
   window.open(url, '_blank');
 };
 
-// ── Dynamic Announcement Banner ──
+// The merchant's saved announcement takes precedence over discount codes.
 async function loadDynamicBanner() {
-  if (!window.supabase) return;
   const banner = document.querySelector('div[class*="bg-amber-900/90"]');
-  if (!banner) return;
-
+  if (!banner || !window.supabase) return;
   try {
     const { data, error } = await window.supabase
-      .from('discount_codes')
-      .select('code, discount_type, discount_value')
-      .eq('active', true)
-      .limit(1);
-
-    if (!error && data && data.length > 0) {
-      const promo = data[0];
-      const promoVal = promo.discount_type === 'percent' ? `${promo.discount_value}%` : `J$${promo.discount_value}`;
-      banner.innerHTML = `✨ SPECIAL OFFER: Use code <strong>${promo.code}</strong> for ${promoVal} OFF your order! &nbsp;|&nbsp; 🌿 Free Shipping over J$10,000`;
-    }
-  } catch (e) {
-    // Silently fail, keep default banner
+      .from('store_settings').select('value').eq('key', 'announcement_text').maybeSingle();
+    if (error) throw error;
+    if (typeof data?.value !== 'string' || !data.value.trim()) return;
+    banner.dataset.customAnnouncement = 'true';
+    // Text only: admin-entered announcements must never be interpreted as HTML.
+    banner.textContent = data.value.replace(/\*\*([^*]+)\*\*/g, '$1');
+  } catch (error) {
+    console.warn('Announcement unavailable:', error.message);
   }
 }
-
-// Wait a tick for supabase client to init
-setTimeout(loadDynamicBanner, 100);
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', loadDynamicBanner, { once: true });
+} else {
+  loadDynamicBanner();
+}

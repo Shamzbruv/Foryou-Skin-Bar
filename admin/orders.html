@@ -83,6 +83,16 @@
             <button onclick="window.openManualOrderModal()" class="bg-amber-800 text-white px-4 py-2 rounded-lg shadow hover:bg-amber-900 transition font-medium"><i class="fas fa-plus mr-2"></i>Add Manual Order</button>
         </div>
 
+        <section class="bg-white border rounded-lg p-5 mb-5">
+            <h2 class="font-bold text-stone-800">Sales report (JMD)</h2>
+            <p class="text-sm text-stone-600 mt-1">Export all order statuses by order creation date (Jamaica time). Paid, non-cancelled/non-refunded merchandise sales are summarized separately; delivery is excluded.</p>
+            <form id="salesReportForm" class="flex flex-wrap gap-3 items-end mt-3">
+                <label class="text-sm font-semibold">From <input id="salesFrom" type="date" required class="block border rounded p-2"></label>
+                <label class="text-sm font-semibold">To <input id="salesTo" type="date" required class="block border rounded p-2"></label>
+                <button class="bg-amber-800 text-white rounded px-4 py-2 font-semibold" type="submit">Export CSV</button>
+            </form>
+            <p id="salesSummary" class="text-sm mt-3" role="status"></p>
+        </section>
         <div id="pendingCheckoutsNotice" class="hidden mb-5 rounded-lg border border-amber-300 bg-amber-50 px-5 py-4 text-amber-950">
             <div class="flex items-start gap-3">
                 <i class="fas fa-triangle-exclamation mt-1 text-amber-700"></i>
@@ -192,6 +202,28 @@
                     </div>
                 </div>
 
+                <div>
+                    <h3 class="font-bold text-stone-800 mb-2 border-b pb-1">Delivery</h3>
+                    <div class="grid grid-cols-2 gap-3">
+                    <label class="text-xs font-bold text-stone-500">Method<select id="moDeliveryMethod" class="block w-full border rounded p-2"><option value="pickup">Pickup</option><option value="delivery">Delivery</option></select></label>
+                    <label class="text-xs font-bold text-stone-500">Delivery fee (JMD)<input type="number" id="moDeliveryFee" min="0" step="0.01" value="0" class="block w-full border rounded p-2"></label>
+                    <label class="text-xs font-bold text-stone-500">Delivery service<input id="moDeliveryService" class="block w-full border rounded p-2"></label>
+                    <label class="text-xs font-bold text-stone-500">Address<input id="moAddress" class="block w-full border rounded p-2"></label>
+                    </div>
+                    <p class="text-xs text-stone-500 mt-1">Total Due includes delivery; the sales export separates it from merchandise.</p>
+                </div>
+                <div>
+                    <h3 class="font-bold text-stone-800 mb-2 border-b pb-1">Order availability</h3>
+                    <label class="text-xs font-bold text-stone-500">Order status</label>
+                    <select id="moAvailability" class="border border-gray-300 rounded p-2 text-sm w-full">
+                        <option value="pending">Pending / being prepared</option>
+                        <option value="ready_for_pickup">Ready for pickup</option>
+                        <option value="delivered">Already collected (historical sale)</option>
+                    </select>
+                    <label class="block mt-3 text-sm"><input type="checkbox" id="moNotifyPayment"> Email customer when saved (ready for payment)</label>
+                    <label class="block mt-2 text-sm"><input type="checkbox" id="moNotifyPickup" checked> Email customer when saved as ready for pickup</label>
+                    <p class="text-xs text-stone-500 mt-2">An email address is required to notify a customer. You can also send a payment notice later or mark a manual order ready for pickup.</p>
+                </div>
                 <!-- Notes -->
                 <div>
                     <label class="text-xs font-bold text-stone-500">Notes (Optional)</label>
@@ -217,6 +249,10 @@
             </div>
             <div class="p-6">
                 <div id="checkoutReviewContent"></div>
+                <div id="cancelledCheckoutActions" class="hidden mt-5">
+                    <button type="button" id="recreateCheckoutBtn" class="bg-amber-800 text-white rounded-lg px-4 py-2 font-semibold">Recreate as unpaid manual order</button>
+                    <p class="text-xs text-stone-600 mt-2">A new draft opens with saved customer and delivery details, using current catalogue prices. Review the total and discounts before saving; the original checkout remains unchanged.</p>
+                </div>
                 <form id="checkoutConfirmForm" class="mt-6 border-t border-gray-200 pt-5">
                     <input type="hidden" id="checkoutReference">
                     <label for="fygaroPaymentReference" class="block text-sm font-semibold text-stone-800 mb-2">Fygaro payment reference</label>
@@ -327,6 +363,10 @@
                     ` : ''}
 
                     ${canCancelOrder(order) ? `<button type="button" class="mt-5 rounded border border-amber-800 px-4 py-2 text-sm font-semibold text-amber-900" onclick="window.openCancelUnpaidModal('order', '${order.id}')">Cancel &amp; notify customer</button>` : ''}
+                    ${String(order.order_number || '').startsWith('MO-') && !['cancelled','refunded','delivered'].includes(order.status) ? `<div class="mt-5 flex flex-wrap gap-2">
+                        ${['unpaid','partially_paid','awaiting_confirmation'].includes(order.payment_status) ? `<button type="button" class="rounded border border-amber-800 px-3 py-2 text-sm" onclick="window.notifyManualOrder('${order.id}','payment')">Email payment notice</button>` : ''}
+                        ${order.status === 'ready_for_pickup' ? `<button type="button" class="rounded border border-amber-800 px-3 py-2 text-sm" onclick="window.notifyManualOrder('${order.id}','pickup')">Email pickup notice</button>` : ''}
+                    </div>` : ''}
                     <h3 class="font-bold text-stone-800 mb-3 mt-6 border-b pb-2">Update Status</h3>
                     <div class="flex flex-col gap-3">
                         <div>
@@ -345,6 +385,7 @@
                                 <option value="pending" ${order.status === 'pending' ? 'selected' : ''}>Pending</option>
                                 <option value="confirmed" ${order.status === 'confirmed' ? 'selected' : ''}>Confirmed</option>
                                 <option value="processing" ${order.status === 'processing' ? 'selected' : ''}>Processing</option>
+                                <option value="ready_for_pickup" ${order.status === 'ready_for_pickup' ? 'selected' : ''}>Ready for pickup</option>
                                 <option value="shipped" ${order.status === 'shipped' ? 'selected' : ''}>Shipped</option>
                                 <option value="delivered" ${order.status === 'delivered' ? 'selected' : ''}>Delivered</option>
                                 ${order.status === 'cancelled' ? '<option value="cancelled" selected>Cancelled</option>' : ''}
@@ -419,6 +460,22 @@
             } finally { button.disabled = false; }
         });
 
+        function noticeMessage(status) {
+            return ({sent:'Email sent.',already_sent:'Email was already sent.',queued:'Email queued.',pending_setup:'Email setup is incomplete.',no_customer_email:'No customer email is saved.',failed:'Email failed. Check the email log or retry from order details.'})[status] || 'Email status unavailable.';
+        }
+        async function requestManualNotice(orderId, kind, expectedRecipient='') {
+            const {data} = await supabase.auth.getSession();
+            if (!data?.session?.access_token) throw new Error('Please sign in again.');
+            const response=await fetch('/api/admin/orders/'+encodeURIComponent(orderId)+'/notify-manual',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},body:JSON.stringify({kind,expectedRecipient})});
+            const result=await response.json().catch(()=>({}));
+            if (!response.ok) throw new Error(result.error || 'Unable to notify customer.');
+            return noticeMessage(result.email_status);
+        }
+        window.notifyManualOrder=async function(orderId,kind) {
+            if (!confirm('Send the customer a '+(kind==='payment'?'payment':'pickup')+' notice?')) return;
+            try { alert(await requestManualNotice(orderId,kind)); } catch(error) { alert(error.message); }
+        };
+
         window.updateOrderStatus = async function(orderId, field, value) {
             try {
                 const { data: sessionData } = await supabase.auth.getSession();
@@ -436,13 +493,7 @@
                 const result = await response.json().catch(() => ({}));
                 if (!response.ok) throw new Error(result.error || `Unable to update ${field}.`);
 
-                const emailMessage = result.email_status === 'sent'
-                    ? ' The customer shipping email was sent.'
-                    : result.email_status === 'queued'
-                        ? ' The customer shipping email was queued.'
-                        : result.email_status === 'already_sent'
-                            ? ' The shipping email had already been sent.'
-                            : '';
+                const emailMessage = result.email_status === 'not_required' ? '' : ' '+noticeMessage(result.email_status);
                 alert(`Successfully updated ${field} to ${value}.${emailMessage}`);
                 loadOrders();
             } catch (error) {
@@ -496,11 +547,15 @@
                 </div>
             `).join('') : '<p class="text-sm text-stone-500">No cart details were saved.</p>';
 
+            const cancelled = checkout.status === 'cancelled';
+            document.getElementById('checkoutConfirmForm').classList.toggle('hidden', cancelled);
+            document.getElementById('cancelledCheckoutActions').classList.toggle('hidden', !cancelled);
+            document.getElementById('recreateCheckoutBtn').onclick = () => window.recreateCancelledCheckout(reference);
             document.getElementById('checkoutReviewTitle').textContent = reference;
             document.getElementById('checkoutReference').value = reference;
             document.getElementById('checkoutReviewContent').innerHTML = `
                 <div class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-                    <strong>Verification required:</strong> this checkout has not received a valid signed Fygaro hook. Match the reference, customer, date, and ${formatCurrency(checkout.grand_total_jmd)} amount in Fygaro before confirming.
+                    ${cancelled ? '<strong>Cancelled checkout:</strong> historical details only. No payment will be confirmed against this record.' : `<strong>Verification required:</strong> this checkout has not received a valid signed Fygaro hook. Match the reference, customer, date, and ${formatCurrency(checkout.grand_total_jmd)} amount in Fygaro before confirming.`}
                 </div>
                 <div class="mt-5 grid grid-cols-1 gap-5 md:grid-cols-2">
                     <div>
@@ -523,7 +578,7 @@
                 </div>
             `;
             document.getElementById('checkoutReviewModal').classList.remove('hidden');
-            setTimeout(() => document.getElementById('fygaroPaymentReference').focus(), 50);
+            if (!cancelled) setTimeout(() => document.getElementById('fygaroPaymentReference').focus(), 50);
         };
 
         async function loadOrders() {
@@ -539,7 +594,7 @@
                     .order('created_at', { ascending: false }),
                 supabase
                     .from('payment_checkout_sessions')
-                    .select('id, checkout_reference, customer_data, shipping_data, cart_data, grand_total_jmd, status, created_at, updated_at')
+                    .select('id, checkout_reference, customer_data, shipping_data, cart_data, shipping_total_jmd, grand_total_jmd, status, created_at, updated_at')
                     .is('order_id', null)
                     .in('status', ['pending', 'failed', 'cancelled'])
                     .order('created_at', { ascending: false })
@@ -581,8 +636,8 @@
                             <td class="p-4"><span class="px-2.5 py-1 text-xs font-semibold rounded-full ${getStatusBadgeClass(checkout.status)}">${checkout.status === 'cancelled' ? 'Cancelled' : 'Checkout saved'}</span>${checkout.cancellation_reason ? `<p class="mt-1 text-xs text-stone-500">${escapeHtml(checkout.cancellation_reason)}</p>` : ''}</td>
                             <td class="p-4">
                                 <div class="flex items-center gap-2">
-                                    ${checkout.status !== 'cancelled' ? `<button class="bg-amber-800 text-white hover:bg-amber-900 px-3 py-1.5 rounded text-sm font-medium transition" onclick="window.openCheckoutReviewModal('${escapeHtml(checkout.checkout_reference)}')">Review payment</button>
-                                    <button type="button" class="rounded border border-amber-800 px-3 py-1.5 text-sm font-semibold text-amber-900" onclick="window.openCancelUnpaidModal('checkout', '${escapeHtml(checkout.checkout_reference)}')">Cancel &amp; notify</button>` : ''}
+                                    ${checkout.status === 'cancelled' ? `<button type="button" class="border border-stone-300 px-3 py-1.5 rounded text-sm font-medium" onclick="window.openCheckoutReviewModal('${escapeHtml(checkout.checkout_reference)}')">View details</button>` : `<button class="bg-amber-800 text-white hover:bg-amber-900 px-3 py-1.5 rounded text-sm font-medium transition" onclick="window.openCheckoutReviewModal('${escapeHtml(checkout.checkout_reference)}')">Review payment</button>
+                                    <button type="button" class="rounded border border-amber-800 px-3 py-1.5 text-sm font-semibold text-amber-900" onclick="window.openCancelUnpaidModal('checkout', '${escapeHtml(checkout.checkout_reference)}')">Cancel &amp; notify</button>`}
                                     <button type="button" class="flex h-9 w-9 items-center justify-center rounded bg-red-50 text-red-700 hover:bg-red-100" title="Delete saved checkout" aria-label="Delete saved checkout ${escapeHtml(checkout.checkout_reference)}" onclick="window.openDeleteOrderModal('checkout', '${escapeHtml(checkout.checkout_reference)}', '${escapeHtml(checkout.checkout_reference)}')"><i class="fas fa-trash"></i></button>
                                 </div>
                             </td>
@@ -616,6 +671,7 @@
         document.getElementById('checkoutConfirmForm').addEventListener('submit', async (event) => {
             event.preventDefault();
             const reference = document.getElementById('checkoutReference').value;
+            if (currentCheckoutSessions.find(s => s.checkout_reference === reference)?.status === 'cancelled') return;
             const paymentReference = document.getElementById('fygaroPaymentReference').value.trim();
             const errorBox = document.getElementById('checkoutConfirmError');
             const button = document.getElementById('checkoutConfirmBtn');
@@ -848,7 +904,7 @@
         };
 
         function recalcTotalDue() {
-            const total = moSelectedProducts.reduce((sum, p) => sum + (p.price * p.quantity), 0);
+            const total = moSelectedProducts.reduce((sum, p) => sum + (p.price * p.quantity), 0) + (Number(document.getElementById('moDeliveryFee').value) || 0);
             document.getElementById('moTotalDue').value = total > 0 ? total.toFixed(2) : '';
             updateBalanceDue();
         }
@@ -899,6 +955,8 @@
         document.getElementById('moPaymentType').addEventListener('change', updateBalanceDue);
         document.getElementById('moAmountPaid').addEventListener('input', updateBalanceDue);
         document.getElementById('moTotalDue').addEventListener('input', updateBalanceDue);
+        document.getElementById('moDeliveryFee').addEventListener('input', recalcTotalDue);
+        document.getElementById('moDeliveryMethod').addEventListener('change', () => {if(document.getElementById('moDeliveryMethod').value === 'pickup') {document.getElementById('moDeliveryFee').value=0; recalcTotalDue();}});
 
         // ── Manual Order: Open & Submit ──────────────────────────────
         window.openManualOrderModal = async function() {
@@ -910,6 +968,89 @@
             document.getElementById('manualOrderModal').classList.remove('hidden');
             if (allProducts.length === 0) await loadProductCatalog();
         };
+
+        window.recreateCancelledCheckout = async function(reference) {
+            const checkout = currentCheckoutSessions.find(s => s.checkout_reference === reference && s.status === 'cancelled');
+            if (!checkout) return;
+            const cart = Array.isArray(checkout.cart_data) ? checkout.cart_data : [];
+            if (!cart.length) return alert('No saved items to recover.');
+            if (!confirm('Create a new unpaid order draft using current catalogue prices? Review delivery and discounts before saving.')) return;
+            await loadProductCatalog();
+            const products = cart.map(item => {
+                const p = allProducts.find(p => p.id === item.productId && p.status === 'active');
+                const v = item.variantId ? p?.product_variants?.find(v => v.id === item.variantId) : null;
+                if (!p || (item.variantId && !v) || !Number.isInteger(Number(item.quantity)) || Number(item.quantity) < 1) return null;
+                return { productId:p.id, variantId:v?.id || null, variantName:v?.name || null, name:p.name, displayName:v ? p.name+' — '+v.name : p.name, price:Number(v?.price_jmd ?? p.price_jmd), quantity:Number(item.quantity), image:getProductImage(p) };
+            });
+            if (products.some(p => !p || !Number.isFinite(p.price) || p.price < 0)) return alert('Some saved items are no longer available. Review the saved checkout and add current items manually.');
+            window.closeCheckoutReviewModal();
+            await window.openManualOrderModal();
+            moSelectedProducts = products;
+            const customer = checkout.customer_data || {};
+            const shipping = checkout.shipping_data || {};
+            document.getElementById('moName').value = customer.fullName || '';
+            document.getElementById('moEmail').value = customer.email || '';
+            document.getElementById('moPhone').value = customer.phone || '';
+            document.getElementById('moPaymentType').value = 'unpaid';
+            document.getElementById('moDatePaid').value = '';
+            document.getElementById('moDeliveryMethod').value = shipping.deliveryMethod === 'pickup' ? 'pickup' : 'delivery';
+            document.getElementById('moDeliveryFee').value = document.getElementById('moDeliveryMethod').value === 'pickup' ? 0 : Number(checkout.shipping_total_jmd || 0);
+            document.getElementById('moDeliveryService').value = shipping.deliveryService || '';
+            document.getElementById('moAddress').value = shipping.formattedAddress || '';
+            document.getElementById('moNotes').value = 'Recreated from cancelled checkout '+reference+'; original delivery: '+(shipping.deliveryService || shipping.deliveryMethod || 'Unknown')+'; '+(shipping.formattedAddress || '')+'; original total: '+formatCurrency(checkout.grand_total_jmd)+'. Review delivery separately.';
+            renderSelectedItems();
+            recalcTotalDue();
+        };
+
+        const reportDate = new Intl.DateTimeFormat('en-CA', { timeZone:'America/Jamaica', year:'numeric', month:'2-digit', day:'2-digit' });
+        const dateParts = Object.fromEntries(reportDate.formatToParts(new Date()).map(p => [p.type,p.value]));
+        const today = dateParts.year+'-'+dateParts.month+'-'+dateParts.day;
+        document.getElementById('salesTo').value = today;
+        document.getElementById('salesFrom').value = today.slice(0,4)+'-01-01';
+        document.getElementById('salesReportForm').addEventListener('submit', async event => {
+            event.preventDefault();
+            const from = document.getElementById('salesFrom').value;
+            const to = document.getElementById('salesTo').value;
+            const summary = document.getElementById('salesSummary');
+            const button = event.currentTarget.querySelector('button');
+            if (!from || !to || from > to) { summary.textContent = 'Select a valid date range.'; return; }
+            button.disabled = true;
+            summary.textContent = 'Preparing report…';
+            try {
+                if (!await checkAuth()) throw new Error('Sign in again.');
+                const next = new Date(to+'T05:00:00Z');
+                next.setUTCDate(next.getUTCDate()+1);
+                const rows = [];
+                for(let offset=0;;offset+=500) {
+                    const {data,error} = await supabase.from('orders')
+                        .select('order_number,created_at,status,payment_status,subtotal_jmd,discount_total_jmd,shipping_total_jmd,grand_total_jmd')
+                        .gte('created_at',from+'T05:00:00Z').lt('created_at',next.toISOString())
+                        .order('created_at').order('id').range(offset,offset+499);
+                    if(error) throw error;
+                    rows.push(...data);
+                    if(data.length < 500) break;
+                }
+                const money = value => Number(value || 0);
+                const net = row => money(row.subtotal_jmd)-money(row.discount_total_jmd);
+                const paid = rows.filter(row => row.payment_status==='paid' && !['cancelled','refunded'].includes(row.status));
+                const cents = value => Math.round(value*100);
+                const sales = paid.reduce((sum,row)=>sum+cents(net(row)),0)/100;
+                const shipping = paid.reduce((sum,row)=>sum+cents(money(row.shipping_total_jmd)),0)/100;
+                const cell = value => {
+                    let str=String(value ?? '');
+                    if (/^[\s]*[=+@-]/.test(str) && typeof value !== 'number') str="'"+str;
+                    return '"'+str.replace(/"/g,'""')+'"';
+                };
+                const csvRows = [['Order number','Order date (Jamaica)','Order status','Payment status','Merchandise subtotal JMD','Discount JMD','Net merchandise JMD','Delivery JMD','Order total JMD'],
+                    ...rows.map(row=>[row.order_number,reportDate.format(new Date(row.created_at)),row.status,row.payment_status,money(row.subtotal_jmd),money(row.discount_total_jmd),net(row),money(row.shipping_total_jmd),money(row.grand_total_jmd)])];
+                csvRows.push([],['PAID NON-CANCELLED/REFUNDED TOTAL ('+paid.length+' orders)','','','','','',sales,shipping,sales+shipping]);
+                const blob=new Blob(['\uFEFF'+csvRows.map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+                const url=URL.createObjectURL(blob);
+                const link=document.createElement('a'); link.href=url; link.download='sales-'+from+'-to-'+to+'.csv'; link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+                summary.textContent=rows.length+' orders exported. '+paid.length+' paid sales: '+formatCurrency(sales)+' merchandise (delivery excluded); '+formatCurrency(shipping)+' delivery. Partial/unpaid and cancelled/refunded orders are excluded from the paid summary.';
+            } catch(error) { summary.textContent='Unable to export: '+error.message; }
+            finally { button.disabled=false; }
+        });
 
         document.getElementById('manualOrderForm').addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -933,6 +1074,19 @@
                 const customerName = document.getElementById('moName').value;
                 const customerEmail = document.getElementById('moEmail').value;
                 const customerPhone = document.getElementById('moPhone').value;
+                const availability = document.getElementById('moAvailability').value;
+                const deliveryMethod = document.getElementById('moDeliveryMethod').value;
+                const deliveryFee = Number(document.getElementById('moDeliveryFee').value || 0);
+                const deliveryService = document.getElementById('moDeliveryService').value.trim();
+                const address = document.getElementById('moAddress').value.trim();
+                if (!Number.isFinite(deliveryFee) || deliveryFee < 0 || deliveryFee > totalDue || (deliveryMethod === 'pickup' && deliveryFee !== 0)) throw new Error('Check the delivery fee and order total.');
+                if (availability === 'ready_for_pickup' && deliveryMethod !== 'pickup') throw new Error('For delivery, choose Pending, then mark Shipped when dispatched.');
+                if (deliveryMethod === 'delivery' && !address) throw new Error('Enter the delivery address.');
+                const notifyPayment = document.getElementById('moNotifyPayment').checked;
+                const notifyPickup = availability === 'ready_for_pickup' && document.getElementById('moNotifyPickup').checked;
+                if ((notifyPayment || notifyPickup) && !customerEmail.trim()) throw new Error('Add the customer email or disable notification.');
+                if (notifyPayment && paymentType === 'full') throw new Error('A fully paid order does not need a payment notice.');
+                if (notifyPayment && availability === 'delivered') throw new Error('A completed order cannot be announced as ready for payment.');
 
                 let paymentStatus;
                 if (paymentType === 'unpaid') {
@@ -957,7 +1111,7 @@
                     if (existingCustomer) customerId = existingCustomer.id;
                 }
                 
-                if (!customerId && customerPhone) {
+                if (!customerId && customerPhone && !customerEmail) {
                     const { data: existingPhone } = await supabase
                         .from('customers')
                         .select('id')
@@ -985,11 +1139,14 @@
                     .insert({
                         order_number: orderNum,
                         customer_id: customerId,
-                        status: paymentStatus === 'paid' ? 'delivered' : 'pending',
+                        status: availability,
                         payment_status: paymentStatus,
-                        fulfillment_status: 'picked_up',
-                        delivery_method: 'pickup',
-                        subtotal_jmd: totalDue,
+                        fulfillment_status: availability === 'delivered' ? (deliveryMethod==='pickup'?'picked_up':'delivered') : (availability === 'ready_for_pickup' ? 'packed' : 'unfulfilled'),
+                        delivery_method: deliveryMethod,
+                        delivery_service: deliveryService || null,
+                        shipping_address: deliveryMethod==='delivery'?address:null,
+                        shipping_total_jmd: deliveryFee,
+                        subtotal_jmd: totalDue-deliveryFee,
                         grand_total_jmd: totalDue,
                         admin_notes: adminNotes
                     })
@@ -1016,7 +1173,12 @@
 
                 if (itemError) throw itemError;
 
-                alert('Manual order added successfully!');
+                const messages = ['Manual order added successfully!'];
+                for (const kind of [notifyPayment ? 'payment' : null,notifyPickup ? 'pickup' : null].filter(Boolean)) {
+                    try { messages.push(await requestManualNotice(orderData.id,kind,customerEmail)); }
+                    catch(error) { messages.push('Order saved, but '+kind+' email failed: '+error.message); }
+                }
+                alert(messages.join('\n'));
                 document.getElementById('manualOrderModal').classList.add('hidden');
                 moSelectedProducts = [];
                 loadOrders();

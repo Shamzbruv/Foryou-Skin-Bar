@@ -57,7 +57,7 @@
     const banner = Array.from(document.querySelectorAll('body > div')).find((element) =>
       /free shipping/i.test(element.textContent || '') && /handcrafted/i.test(element.textContent || '')
     );
-    if (!banner) return;
+    if (!banner || banner.dataset.customAnnouncement === 'true') return;
     if (config.isInternational) {
       const thresholdUsd = Number(config.shipping.internationalFreeThresholdJmd) / Math.max(1, Number(config.shipping.usdToJmdRate));
       banner.textContent = `Free international shipping on orders over ${formatUsd(thresholdUsd)} | Handcrafted with love in Jamaica`;
